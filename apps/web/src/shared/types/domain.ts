@@ -143,7 +143,9 @@ export type HistoryItem = {
   room_name: string;
   room_code: string;
   room_status: string;
+  room_task?: SearchMode;
   created_at: string;
   member_count: number;
   matched_movies: Movie[];
+  matched_places?: Place[];
 };

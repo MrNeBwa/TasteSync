@@ -119,10 +119,18 @@ async function performRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${getRuntimeApiBaseUrl()}${path}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${getRuntimeApiBaseUrl()}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      'Нет связи с сервером или истёк таймаут запроса. Попробуйте обновить подборку.',
+      0,
+    );
+  }
 
   return { response, body: await parseBody(response) };
 }

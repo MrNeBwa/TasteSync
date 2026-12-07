@@ -16,7 +16,11 @@ from app.models.user import User
 from app.modules.places.cover import place_cover_svg
 from app.modules.places.photos import GOOGLE_PHOTOS_BASE, PhotoClient
 from app.modules.places.schemas import PlaceResponse, to_place_response
-from app.modules.places.service import PlaceNotFoundError, PlaceService
+from app.modules.places.service import (
+    PlaceNotFoundError,
+    PlaceService,
+    PlacesProviderUnavailableError,
+)
 from app.modules.sessions.service import (
     MovieSessionService,
     SessionNotActiveError,
@@ -146,6 +150,8 @@ async def session_places(
             limit=limit,
         )
         await db.commit()
+    except PlacesProviderUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     finally:
         await provider.close()
         await photo_client.close()

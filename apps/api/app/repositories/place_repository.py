@@ -83,6 +83,26 @@ class PlaceRepository:
         stmt = select(Place).where(Place.id.in_(place_ids))
         return list(await self.session.scalars(stmt))
 
+    async def list_nearby(
+        self,
+        *,
+        category: PlaceCategory,
+        latitude: float,
+        longitude: float,
+        radius_deg: float = 0.15,
+        limit: int = 32,
+    ) -> list[Place]:
+        stmt = (
+            select(Place)
+            .where(
+                Place.category == category,
+                Place.latitude.between(latitude - radius_deg, latitude + radius_deg),
+                Place.longitude.between(longitude - radius_deg, longitude + radius_deg),
+            )
+            .limit(limit)
+        )
+        return list(await self.session.scalars(stmt))
+
     async def voted_place_ids(self, *, session_id: UUID, user_id: UUID) -> set[UUID]:
         stmt = (
             select(PlaceVote.place_id)
@@ -171,3 +191,18 @@ class PlaceRepository:
             .order_by(PlaceMatch.created_at.asc())
         )
         return list(await self.session.scalars(stmt))
+
+    async def matches_for_sessions(self, session_ids: list[UUID]) -> dict[UUID, list[PlaceMatch]]:
+        if not session_ids:
+            return {}
+        stmt = (
+            select(PlaceMatch)
+            .where(PlaceMatch.session_id.in_(session_ids))
+            .options(selectinload(PlaceMatch.place))
+            .order_by(PlaceMatch.created_at.asc())
+        )
+        matches = list(await self.session.scalars(stmt))
+        grouped: dict[UUID, list[PlaceMatch]] = {}
+        for match in matches:
+            grouped.setdefault(match.session_id, []).append(match)
+        return grouped

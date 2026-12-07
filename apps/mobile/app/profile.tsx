@@ -2,20 +2,21 @@ import { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, ErrorBox, type Palette } from '../src/components/Ui';
+import { Button, ErrorBox, SuccessBox, TopBar, TopBarIconButton, type Palette } from '../src/components/Ui';
+import { ServerConfigPanel } from '../src/components/ServerPanel';
 import { request, type HistoryItem, type Room, type User } from '../src/lib/api';
 import { saveUser } from '../src/lib/auth';
-import { getApiUrl, saveCustomApiUrl } from '../src/lib/config';
 import { useTheme } from '../src/store/ThemeContext';
 import { useAuth } from '../src/store/AuthContext';
 
 export default function Profile() {
   const { token, user, refreshMe, logout } = useAuth();
   const { theme, palette, toggleTheme } = useTheme();
-  const muted = theme === 'dark' ? '#B3B0A8' : '#5D5A52';
-  const s = makeStyles(palette, muted);
   const insets = useSafeAreaInsets();
+  const s = makeStyles(palette);
+
   const [birthDate, setBirthDate] = useState(user?.birth_date ?? '');
+  const [ageSaved, setAgeSaved] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -23,25 +24,32 @@ export default function Profile() {
   const [passwordDone, setPasswordDone] = useState(false);
   const [error, setError] = useState('');
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [serverUrl, setServerUrl] = useState(getApiUrl);
-  const [serverSaved, setServerSaved] = useState(false);
 
   useEffect(() => {
     let active = true;
-    request<{ items: HistoryItem[] }>('/me/history?limit=8', {}, token)
-      .then((data) => { if (active) setHistory(data.items); })
+    request<{ items: HistoryItem[] }>('/me/history?limit=10', {}, token)
+      .then((data) => {
+        if (active) setHistory(data.items);
+      })
       .catch(() => undefined);
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [token]);
 
-  async function save() {
+  async function saveAge() {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return setError('Формат даты: ГГГГ-ММ-ДД');
     try {
       setError('');
+      setAgeSaved(false);
       const updated = await request<User>('/users/me/age', { method: 'PATCH', body: JSON.stringify({ birth_date: birthDate }) }, token);
       await saveUser(updated);
       await refreshMe();
-    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось сохранить дату рождения'); }
+      setAgeSaved(true);
+      setTimeout(() => setAgeSaved(false), 2500);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить дату рождения');
+    }
   }
 
   async function changePassword() {
@@ -51,10 +59,14 @@ export default function Profile() {
     if (next !== confirm) return setError('Новые пароли не совпадают.');
     setPasswordBusy(true);
     try {
-      await request('/users/me/password', {
-        method: 'PATCH',
-        body: JSON.stringify({ current_password: current, new_password: next }),
-      }, token);
+      await request(
+        '/users/me/password',
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ current_password: current, new_password: next }),
+        },
+        token,
+      );
       setCurrent('');
       setNext('');
       setConfirm('');
@@ -76,74 +88,249 @@ export default function Profile() {
     }
   }
 
-  async function saveServer() {
-    const updated = await saveCustomApiUrl(serverUrl);
-    setServerUrl(updated);
-    setServerSaved(true);
-    setTimeout(() => setServerSaved(false), 2000);
-  }
+  return (
+    <View style={s.screen}>
+      <TopBar
+        title="Профиль"
+        left={<TopBarIconButton label="←" onPress={() => router.back()} />}
+        right={<TopBarIconButton label={theme === 'dark' ? '☀' : '☾'} onPress={toggleTheme} />}
+      />
 
-  return <View style={s.screen}>
-    <View style={[s.header, { paddingTop: insets.top + 12 }]}><Text style={s.headerText}>Профиль</Text></View>
-    <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-      <Text style={s.avatar}>●</Text>
-      <Text style={s.username}>{user?.username}</Text>
-      <Text style={s.kicker}>НАСТРОЙКИ</Text>
-      <PressableRow label="Тема оформления" value={theme === 'dark' ? 'Тёмная' : 'Светлая'} onPress={toggleTheme} s={s} />
-      <Text style={s.label}>Дата рождения</Text>
-      <TextInput value={birthDate} onChangeText={setBirthDate} placeholder="2005-08-17" placeholderTextColor={muted} style={s.input} />
-      <Button onPress={save}>Сохранить</Button>
-      <Text style={s.kicker}>СМЕНА ПАРОЛЯ</Text>
-      <TextInput value={current} onChangeText={setCurrent} placeholder="Текущий пароль" secureTextEntry placeholderTextColor={muted} style={s.input} />
-      <TextInput value={next} onChangeText={setNext} placeholder="Новый пароль" secureTextEntry placeholderTextColor={muted} style={s.input} />
-      <TextInput value={confirm} onChangeText={setConfirm} placeholder="Повторите новый пароль" secureTextEntry placeholderTextColor={muted} style={s.input} />
-      <Button variant="secondary" disabled={passwordBusy} onPress={changePassword}>{passwordBusy ? 'Сохраняем…' : 'Сменить пароль'}</Button>
-      {!!passwordDone && <Text style={s.done}>Пароль обновлён ✓</Text>}
-      <Text style={s.kicker}>СЕРВЕР API</Text>
-      <TextInput value={serverUrl} onChangeText={setServerUrl} placeholder="http://192.168.100.8:8000/api" autoCapitalize="none" placeholderTextColor={muted} style={s.input} />
-      <Button variant="secondary" onPress={saveServer}>{serverSaved ? 'Сервер сохранён ✓' : 'Сохранить адрес сервера'}</Button>
-      {!!error && <ErrorBox text={error} />}
-      <Text style={s.kicker}>ИСТОРИЯ</Text>
-      {history.length === 0 ? <Text style={s.hint}>Здесь появятся комнаты и найденные совпадения.</Text> : history.map((item) => (
-        <Pressable key={item.room_id} style={s.historyCard} onPress={() => void openHistoryRoom(item.room_code)}>
-          <View style={s.historyHead}><Text style={s.historyName}>{item.room_name}</Text><Text style={s.historyCode}>{item.room_code}</Text></View>
-          <Text style={s.historyMeta}>{new Date(item.created_at).toLocaleDateString('ru-RU')} · {item.member_count} чел. · {item.matched_movies.length > 0 ? `${item.matched_movies.length} match` : item.room_status.toLowerCase()}</Text>
-          {item.matched_movies.length > 0 ? <View style={s.posters}>{item.matched_movies.slice(0, 3).map((movie) => movie.poster_url ? <Image key={movie.id} source={{ uri: movie.poster_url }} style={s.poster} /> : <View key={movie.id} style={[s.poster, s.posterFallback]}><Text style={s.posterFallbackText}>{movie.title}</Text></View>)}</View> : null}
-        </Pressable>
-      ))}
-      <Button variant="danger" onPress={async () => { await logout(); router.replace('/auth'); }}>Выйти из аккаунта</Button>
-      <Button variant="secondary" onPress={() => router.back()}>Назад</Button>
-    </ScrollView>
-  </View>;
+      <ScrollView
+        contentContainerStyle={[s.body, { paddingBottom: Math.max(insets.bottom, 24) + 32 }]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={s.profileCard}>
+          <View style={s.avatarCircle}>
+            <Text style={s.avatarLetter}>{(user?.username ?? 'U').slice(0, 1).toUpperCase()}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.username}>{user?.username}</Text>
+            <Text style={s.email}>{user?.email}</Text>
+          </View>
+        </View>
+
+        {error ? <ErrorBox text={error} /> : null}
+
+        <View style={s.card}>
+          <Text style={s.kicker}>ОФОРМЛЕНИЕ И ВОЗРАСТ</Text>
+          <Pressable style={s.row} onPress={toggleTheme}>
+            <Text style={s.rowLabel}>Тема оформления</Text>
+            <Text style={[s.rowValue, { color: palette.pink }]}>
+              {theme === 'dark' ? 'Тёмная' : 'Светлая'} · сменить
+            </Text>
+          </Pressable>
+          <Text style={s.label}>Дата рождения (ГГГГ-ММ-ДД)</Text>
+          <TextInput
+            value={birthDate}
+            onChangeText={setBirthDate}
+            placeholder="2005-08-17"
+            placeholderTextColor={palette.muted}
+            style={s.input}
+          />
+          {ageSaved ? <SuccessBox text="Дата рождения обновлена ✓" /> : null}
+          <Button compact onPress={() => void saveAge()}>
+            Сохранить дату
+          </Button>
+        </View>
+
+        <View style={s.card}>
+          <Text style={s.kicker}>СЕРВЕР API</Text>
+          <ServerConfigPanel />
+        </View>
+
+        <View style={s.card}>
+          <Text style={s.kicker}>СМЕНА ПАРОЛЯ</Text>
+          <TextInput
+            value={current}
+            onChangeText={setCurrent}
+            placeholder="Текущий пароль"
+            secureTextEntry
+            placeholderTextColor={palette.muted}
+            style={s.input}
+          />
+          <TextInput
+            value={next}
+            onChangeText={setNext}
+            placeholder="Новый пароль (минимум 8 символов)"
+            secureTextEntry
+            placeholderTextColor={palette.muted}
+            style={s.input}
+          />
+          <TextInput
+            value={confirm}
+            onChangeText={setConfirm}
+            placeholder="Повторите новый пароль"
+            secureTextEntry
+            placeholderTextColor={palette.muted}
+            style={s.input}
+          />
+          {passwordDone ? <SuccessBox text="Пароль обновлён ✓" /> : null}
+          <Button compact variant="secondary" disabled={passwordBusy} onPress={() => void changePassword()}>
+            {passwordBusy ? 'Сохраняем…' : 'Сменить пароль'}
+          </Button>
+        </View>
+
+        <View style={s.section}>
+          <Text style={s.kicker}>ИСТОРИЯ КОМНАТ</Text>
+          {history.length === 0 ? (
+            <Text style={s.hint}>Здесь появятся комнаты и найденные совпадения.</Text>
+          ) : (
+            history.map((item) => {
+              const matchedPlaces = item.matched_places ?? [];
+              const totalMatches = item.matched_movies.length + matchedPlaces.length;
+              return (
+                <Pressable key={item.room_id} style={s.historyCard} onPress={() => void openHistoryRoom(item.room_code)}>
+                  <View style={s.historyHead}>
+                    <Text style={s.historyName} numberOfLines={1}>
+                      {item.room_name}
+                    </Text>
+                    <Text style={s.historyCode}>{item.room_code}</Text>
+                  </View>
+                  <Text style={s.historyMeta}>
+                    {new Date(item.created_at).toLocaleDateString('ru-RU')} · {item.member_count} чел. ·{' '}
+                    {totalMatches > 0 ? `${totalMatches} match` : item.room_status.toLowerCase()}
+                  </Text>
+                  {item.matched_movies.length > 0 ? (
+                    <View style={s.posters}>
+                      {item.matched_movies.slice(0, 3).map((movie) =>
+                        movie.poster_url ? (
+                          <Image key={movie.id} source={{ uri: movie.poster_url }} style={s.poster} />
+                        ) : (
+                          <View key={movie.id} style={[s.poster, s.posterFallback]}>
+                            <Text style={s.posterFallbackText}>{movie.title}</Text>
+                          </View>
+                        ),
+                      )}
+                    </View>
+                  ) : matchedPlaces.length > 0 ? (
+                    <View style={s.placeList}>
+                      {matchedPlaces.slice(0, 3).map((pl) => (
+                        <Text key={pl.id} style={s.placeChip}>
+                          📍 {pl.name}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })
+          )}
+        </View>
+
+        <Button
+          variant="danger"
+          onPress={async () => {
+            await logout();
+            router.replace('/auth');
+          }}
+        >
+          Выйти из аккаунта
+        </Button>
+      </ScrollView>
+    </View>
+  );
 }
-function PressableRow({ label, value, onPress, s }: { label: string; value: string; onPress: () => void; s: ReturnType<typeof makeStyles> }) {
-  const { palette } = useTheme();
-  return <View style={s.row}><Text style={s.rowLabel}>{label}</Text><Text onPress={onPress} style={[s.rowValue, { color: palette.pink }]}>{value} · нажмите</Text></View>;
-}
-function makeStyles(c: Palette, muted: string) {
+
+function makeStyles(c: Palette) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.paper },
-    header: { minHeight: 68, backgroundColor: c.yellow, borderBottomWidth: 2, borderBottomColor: c.ink, alignItems: 'center', justifyContent: 'center' },
-    headerText: { fontSize: 21, fontWeight: '900', color: '#111111' },
-    body: { padding: 22, gap: 14, paddingBottom: 80 },
-    avatar: { fontSize: 82, color: c.pink, textAlign: 'center' },
-    username: { fontSize: 30, fontWeight: '900', textAlign: 'center', marginBottom: 12, color: c.ink },
-    kicker: { fontSize: 11, letterSpacing: 2, color: muted, fontWeight: '700', marginTop: 8 },
-    label: { fontSize: 14, fontWeight: '800', color: c.ink },
-    input: { height: 56, borderWidth: 2, borderColor: c.soft, borderRadius: 14, paddingHorizontal: 14, fontSize: 18, backgroundColor: c.paper, color: c.ink },
-    row: { minHeight: 56, borderWidth: 2, borderColor: c.ink, borderRadius: 16, backgroundColor: c.paper, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    rowLabel: { fontSize: 16, fontWeight: '800', color: c.ink },
-    rowValue: { fontSize: 14, fontWeight: '800' },
-    done: { color: c.ink === '#111111' ? '#22813B' : '#7CE1A0', fontWeight: '800', textAlign: 'center' },
-    hint: { color: muted, fontSize: 14, textAlign: 'center', padding: 8 },
-    historyCard: { borderWidth: 2, borderColor: c.ink, borderRadius: 18, backgroundColor: c.paper, padding: 14, gap: 8 },
+    body: { padding: 18, gap: 14 },
+    profileCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      backgroundColor: c.surface,
+      borderWidth: 2,
+      borderColor: c.border,
+      borderRadius: 22,
+      padding: 16,
+    },
+    avatarCircle: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: c.pink,
+      borderWidth: 2,
+      borderColor: '#111111',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    avatarLetter: { fontSize: 26, fontWeight: '900', color: '#111111' },
+    username: { fontSize: 24, fontWeight: '900', color: c.ink },
+    email: { fontSize: 13, color: c.muted, marginTop: 2 },
+    card: {
+      backgroundColor: c.surface,
+      borderWidth: 2,
+      borderColor: c.border,
+      borderRadius: 20,
+      padding: 16,
+      gap: 10,
+    },
+    section: { gap: 10, marginTop: 4 },
+    kicker: { fontSize: 11, letterSpacing: 1.8, color: c.muted, fontWeight: '800' },
+    label: { fontSize: 13, fontWeight: '800', color: c.ink },
+    input: {
+      height: 50,
+      borderWidth: 2,
+      borderColor: c.soft,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      fontSize: 16,
+      backgroundColor: c.paper,
+      color: c.ink,
+    },
+    row: {
+      minHeight: 50,
+      borderWidth: 2,
+      borderColor: c.border,
+      borderRadius: 14,
+      backgroundColor: c.paper,
+      paddingHorizontal: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    rowLabel: { fontSize: 15, fontWeight: '800', color: c.ink },
+    rowValue: { fontSize: 13, fontWeight: '800' },
+    hint: { color: c.muted, fontSize: 14, textAlign: 'center', padding: 12 },
+    historyCard: {
+      borderWidth: 2,
+      borderColor: c.border,
+      borderRadius: 18,
+      backgroundColor: c.surface,
+      padding: 14,
+      gap: 8,
+    },
     historyHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    historyName: { fontSize: 17, fontWeight: '900', color: c.ink, flexShrink: 1 },
-    historyCode: { fontSize: 12, fontWeight: '800', color: '#111111', backgroundColor: c.yellow, borderWidth: 2, borderColor: c.ink, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-    historyMeta: { fontSize: 12, fontWeight: '600', color: muted },
+    historyName: { fontSize: 16, fontWeight: '900', color: c.ink, flex: 1 },
+    historyCode: {
+      fontSize: 12,
+      fontWeight: '900',
+      color: '#111111',
+      backgroundColor: c.yellow,
+      borderWidth: 1.5,
+      borderColor: '#111111',
+      borderRadius: 999,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      overflow: 'hidden',
+    },
+    historyMeta: { fontSize: 12, fontWeight: '600', color: c.muted },
     posters: { flexDirection: 'row', gap: 8 },
-    poster: { width: 72, height: 108, borderRadius: 8, borderWidth: 1, borderColor: c.ink, backgroundColor: '#222' },
+    poster: { width: 64, height: 96, borderRadius: 8, borderWidth: 1.5, borderColor: c.border, backgroundColor: '#222' },
     posterFallback: { alignItems: 'center', justifyContent: 'center', padding: 4 },
     posterFallbackText: { color: '#fff', fontSize: 9, textAlign: 'center' },
+    placeList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    placeChip: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: c.ink,
+      backgroundColor: c.surfaceSoft,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      overflow: 'hidden',
+    },
   });
 }

@@ -55,6 +55,19 @@ const cfg = {
 
 let source = fs.readFileSync(buildGradle, 'utf8');
 
+// Always ensure release/debug APK allows HTTP/WS connections to local LAN API servers
+function ensureCleartextTraffic() {
+  if (!fs.existsSync(manifestFile)) return;
+  let manifest = fs.readFileSync(manifestFile, 'utf8');
+  if (!manifest.includes('android:usesCleartextTraffic')) {
+    manifest = manifest.replace('<application', '<application android:usesCleartextTraffic="true"');
+    fs.writeFileSync(manifestFile, manifest);
+    console.log('[android-signing] enabled android:usesCleartextTraffic="true" in AndroidManifest.xml.');
+  }
+}
+
+ensureCleartextTraffic();
+
 if (!cfg.storeFile || !cfg.storePassword || !cfg.keyAlias || !cfg.keyPassword) {
   console.warn(
     '[android-signing] No release keystore configured, so `assembleRelease` will be ' +
@@ -157,13 +170,3 @@ source = source.slice(0, releaseBodyStart) + rebuiltBody + source.slice(nextBloc
 
 fs.writeFileSync(buildGradle, source);
 console.log(`[android-signing] release build will use alias "${cfg.keyAlias}".`);
-
-// Ensure release APK allows HTTP/WS connections to local LAN API servers
-if (fs.existsSync(manifestFile)) {
-  let manifest = fs.readFileSync(manifestFile, 'utf8');
-  if (!manifest.includes('android:usesCleartextTraffic')) {
-    manifest = manifest.replace('<application', '<application android:usesCleartextTraffic="true"');
-    fs.writeFileSync(manifestFile, manifest);
-    console.log('[android-signing] enabled android:usesCleartextTraffic="true" in AndroidManifest.xml.');
-  }
-}

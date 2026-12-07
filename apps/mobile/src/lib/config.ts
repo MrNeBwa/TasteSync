@@ -8,9 +8,9 @@ let runtimeApiUrl = normalizeApiUrl(DEFAULT_API_URL);
 
 export function normalizeApiUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return DEFAULT_API_URL;
+  if (!trimmed) return normalizeApiUrl(DEFAULT_API_URL);
   const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  return withProto.endsWith('/api') ? withProto : `${withProto}/api`;
+  return /\/api$/i.test(withProto) ? withProto : `${withProto}/api`;
 }
 
 export function getApiUrl(): string {
@@ -18,13 +18,17 @@ export function getApiUrl(): string {
 }
 
 export function getWsUrl(): string {
-  return runtimeApiUrl.replace(/^http/i, 'ws').replace(/\/api\/?$/, '');
+  return runtimeApiUrl.replace(/^http/i, 'ws').replace(/\/api\/?$/i, '');
+}
+
+export function getApiOrigin(): string {
+  return runtimeApiUrl.replace(/\/api\/?$/i, '');
 }
 
 export function resolveMobileAssetUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   if (/^https?:\/\//i.test(url) || url.startsWith('data:')) return url;
-  const origin = runtimeApiUrl.replace(/\/api\/?$/, '');
+  const origin = getApiOrigin();
   return `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
 }
 
@@ -53,6 +57,49 @@ export async function saveCustomApiUrl(raw: string): Promise<string> {
     // Ignore storage errors
   }
   return runtimeApiUrl;
+}
+
+export type ServerHealth = {
+  ok: boolean;
+  status?: string;
+  database?: string;
+  redis?: string;
+  catalog?: string;
+  catalog_source?: string;
+  movies?: number;
+  error?: string;
+};
+
+export async function checkServerHealth(rawUrl?: string): Promise<ServerHealth> {
+  const target = rawUrl ? normalizeApiUrl(rawUrl) : getApiUrl();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`${target}/health`, { signal: controller.signal });
+    if (!res.ok) {
+      return { ok: false, error: `Сервер ответил HTTP ${res.status}` };
+    }
+    const data = (await res.json()) as Partial<ServerHealth>;
+    return {
+      ok: data.status === 'ok' || data.database === 'ok',
+      status: data.status,
+      database: data.database,
+      redis: data.redis,
+      catalog: data.catalog,
+      catalog_source: data.catalog_source,
+      movies: data.movies,
+    };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      error: isAbort
+        ? 'Таймаут (5 сек). Проверьте IP-адрес сервера и что телефон в той же Wi-Fi сети.'
+        : 'Не удалось подключиться к серверу API.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type SavedLocation = {
@@ -98,6 +145,5 @@ export async function saveLocation(loc: SavedLocation): Promise<SavedLocation> {
   return runtimeLocation;
 }
 
-// Keep backwards-compatible exports for existing imports
 export const API_URL = DEFAULT_API_URL;
-export const WS_URL = DEFAULT_API_URL.replace(/^http/i, 'ws').replace(/\/api\/?$/, '');
+export const WS_URL = DEFAULT_API_URL.replace(/^http/i, 'ws').replace(/\/api\/?$/i, '');

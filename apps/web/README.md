@@ -1,13 +1,23 @@
 # TasteSync Web
 
-## Runtime networking
+Веб-клиент TasteSync на React 19 + TypeScript + Vite.
 
-In development the web app derives API and WebSocket endpoints from the current browser hostname:
+## Сетевая работа в dev-режиме
 
-- http://localhost:5173 -> http://localhost:8000/api
-- http://127.0.0.1:5173 -> http://127.0.0.1:8000/api
-- http://192.168.x.x:5173 -> http://192.168.x.x:8000/api
+В режиме разработки все запросы идут на тот же origin через встроенный Vite-прокси (`vite.config.ts`):
 
-Set `VITE_API_PORT` when the API uses another local port.
+- `/api/*` → `http://127.0.0.1:8000/api/*`
+- `/ws/*` → `ws://127.0.0.1:8000/ws/*`
 
-In production, `VITE_API_URL` and `VITE_WS_URL` may explicitly override the defaults.
+Это позволяет открывать веб-интерфейс с `localhost`, `127.0.0.1` или любого LAN IP (`192.168.x.x`, `10.x.x.x`) без настройки CORS.
+
+Если backend запущен на другом порту, задайте `VITE_API_PORT`. В production можно явно указать `VITE_API_URL` и `VITE_WS_URL`.
+
+## Команды
+
+```bash
+pnpm --filter @movie-match/web dev
+pnpm --filter @movie-match/web typecheck
+pnpm --filter @movie-match/web test
+pnpm --filter @movie-match/web build
+```

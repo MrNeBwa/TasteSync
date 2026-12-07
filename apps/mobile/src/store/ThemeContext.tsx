@@ -15,25 +15,31 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeName>('light');
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     SecureStore.getItemAsync(THEME_KEY)
       .then((value) => {
         if (value === 'dark' || value === 'light') setTheme(value);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setHydrated(true));
   }, []);
 
   useEffect(() => {
+    if (!hydrated) return;
     SecureStore.setItemAsync(THEME_KEY, theme).catch(() => undefined);
-  }, [theme]);
+  }, [theme, hydrated]);
 
-  const value = useMemo<ThemeContextValue>(() => ({
-    theme,
-    palette: theme === 'dark' ? DARK_COLORS : COLORS,
-    toggleTheme: () => setTheme((current) => (current === 'dark' ? 'light' : 'dark')),
-    setTheme,
-  }), [theme]);
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      theme,
+      palette: theme === 'dark' ? DARK_COLORS : COLORS,
+      toggleTheme: () => setTheme((current) => (current === 'dark' ? 'light' : 'dark')),
+      setTheme,
+    }),
+    [theme],
+  );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
