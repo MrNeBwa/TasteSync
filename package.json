@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.15.0",
   "scripts": {
+    "start": "bash scripts/start.sh",
     "dev:web": "pnpm --filter @movie-match/web dev",
     "dev:mobile": "pnpm --filter @movie-match/mobile start",
     "dev:api": "cd apps/api && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000",
@@ -14,5 +15,5 @@
   "devDependencies": {
     "turbo": "^2.11.2"
   },
-  "version": "1.7.0"
+  "version": "2.0.0"
 }

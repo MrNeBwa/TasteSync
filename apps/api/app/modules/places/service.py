@@ -8,12 +8,16 @@ from app.providers.base import PlacesProvider, ProviderPlace
 from app.repositories.place_repository import PlaceRepository
 
 _RADIUS_BY_CATEGORY: dict[str, int] = {
-    PlaceCategory.RESTAURANT.value: 6000,
-    PlaceCategory.ENTERTAINMENT.value: 15000,
+    PlaceCategory.RESTAURANT.value: 4500,
+    PlaceCategory.ENTERTAINMENT.value: 8000,
 }
 
 
 class PlaceNotFoundError(Exception):
+    pass
+
+
+class PlacesProviderUnavailableError(Exception):
     pass
 
 
@@ -45,14 +49,19 @@ class PlaceService:
         )
         matches = {m.place_id for m in await self.repository.list_matches(session_id=session_id)}
 
-        radius = _RADIUS_BY_CATEGORY.get(category.value, 10000)
-        candidates = await self.provider.search(
-            category=category.value,
-            latitude=latitude,
-            longitude=longitude,
-            radius=radius,
-            limit=max(limit * 4, 16),
-        )
+        radius = _RADIUS_BY_CATEGORY.get(category.value, 6000)
+        candidates: list[ProviderPlace] = []
+        provider_failed = False
+        try:
+            candidates = await self.provider.search(
+                category=category.value,
+                latitude=latitude,
+                longitude=longitude,
+                radius=radius,
+                limit=max(limit * 4, 24),
+            )
+        except Exception:
+            provider_failed = True
 
         selected: list[Place] = []
         seen_names: set[str] = set()
@@ -60,8 +69,6 @@ class PlaceService:
             place = await self._upsert(candidate)
             if place.id in voted or place.id in matches:
                 continue
-            # Same venue under two provider ids (node + way) would otherwise be
-            # two cards with one name, and the second one 409s on vote.
             name = place.name.casefold().strip()
             if name in seen_names:
                 continue
@@ -70,11 +77,39 @@ class PlaceService:
             if len(selected) >= limit:
                 break
 
-        if self.photo_client is not None:
+        if not selected:
+            # Fall back to places already cached in PostgreSQL near this city.
+            cached_rows = await self.repository.list_nearby(
+                category=category,
+                latitude=latitude,
+                longitude=longitude,
+                limit=max(limit * 4, 32),
+            )
+            for place in cached_rows:
+                if place.id in voted or place.id in matches:
+                    continue
+                name = place.name.casefold().strip()
+                if name in seen_names:
+                    continue
+                seen_names.add(name)
+                selected.append(place)
+                if len(selected) >= limit:
+                    break
+
+        if not selected and provider_failed:
+            raise PlacesProviderUnavailableError(
+                "Сервис поиска заведений временно недоступен. Попробуйте обновить подборку через пару секунд."
+            )
+
+        if self.photo_client is not None and selected:
             # Real photos (Wikimedia, optional Google) are a bonus on top of
-            # the generated cover art. A lookup failure must never cost the
-            # user the feed, so enrichment exceptions are swallowed here.
-            await self.photo_client.enrich_places(selected)
+            # the generated cover art. Cap enrichment so it never stalls the feed.
+            try:
+                import asyncio
+
+                await asyncio.wait_for(self.photo_client.enrich_places(selected), timeout=4.5)
+            except Exception:
+                pass
         return selected
 
     async def _upsert(self, candidate: ProviderPlace) -> Place:

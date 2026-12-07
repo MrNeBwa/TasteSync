@@ -7,6 +7,7 @@ from app.models.user import User
 from app.modules.history.schemas import HistoryResponse, HistoryRoomItem
 from app.modules.history.service import HistoryService
 from app.modules.movies.schemas import to_movie_response
+from app.modules.places.schemas import to_place_response
 
 router = APIRouter(prefix="/me", tags=["history"])
 
@@ -26,9 +27,11 @@ async def my_history(
                 room_name=item.room.name,
                 room_code=item.room.code,
                 room_status=item.room.status,
+                room_task=item.room.task,
                 created_at=item.room.created_at,
                 member_count=item.member_count,
                 matched_movies=[to_movie_response(movie) for movie in item.matched_movies],
+                matched_places=[to_place_response(place) for place in item.matched_places],
             )
             for item in items
         ]
