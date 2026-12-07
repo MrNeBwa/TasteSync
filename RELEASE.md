@@ -1,4 +1,4 @@
-# TasteSync v1.7
+# TasteSync v2.0
 
 ## Networking architecture
 
