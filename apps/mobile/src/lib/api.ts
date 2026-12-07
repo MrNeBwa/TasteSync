@@ -7,6 +7,17 @@ export function onTokenRefreshed(listener: ((token: string) => void) | null) {
   tokenRefreshedListener = listener;
 }
 
+export class MobileApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly isNetwork = false,
+  ) {
+    super(message);
+    this.name = 'MobileApiError';
+  }
+}
+
 export type SearchMode = 'movies' | 'restaurants' | 'entertainment';
 export type User = { id: string; username: string; email: string; birth_date: string | null };
 export type RoomMember = { user_id: string; username: string; role: 'OWNER' | 'MEMBER'; is_ready: boolean; joined_at: string };
@@ -60,7 +71,7 @@ export type SessionMatch = {
   kind: 'movie' | 'place';
   match_id: string;
   created_at: string;
-  category?: 'RESTAURANT' | 'ENTERTAINMENT' | null;
+  category?: string | null;
   movie?: Movie | null;
   place?: Place | null;
 };
@@ -69,9 +80,11 @@ export type HistoryItem = {
   room_name: string;
   room_code: string;
   room_status: string;
+  room_task?: SearchMode;
   created_at: string;
   member_count: number;
   matched_movies: Movie[];
+  matched_places?: Place[];
 };
 
 export const PRESET_CITIES: SavedLocation[] = [
@@ -88,10 +101,12 @@ export async function geocodeCityMobile(query: string): Promise<SavedLocation | 
   if (!normalized) return null;
   const preset = PRESET_CITIES.find((c) => c.city.toLowerCase() === normalized);
   if (preset) return preset;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query.trim())}&format=jsonv2&limit=1&accept-language=ru`,
-      { headers: { 'User-Agent': 'MovieMatchMobile/0.2' } }
+      { headers: { 'User-Agent': 'TasteSyncMobile/2.0' }, signal: controller.signal }
     );
     if (!res.ok) return null;
     const items = (await res.json()) as Array<{ lat?: string; lon?: string; name?: string; display_name?: string }>;
@@ -104,14 +119,19 @@ export async function geocodeCityMobile(query: string): Promise<SavedLocation | 
     return { city, latitude: lat, longitude: lon };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/**
- * Turn a FastAPI 422 `detail` (a list of validation errors) into a readable
- * string. The old `String(detail)` rendered `[object Object]`, so users could
- * not see which field failed.
- */
+const KNOWN_VALIDATION_MESSAGES: Record<string, string> = {
+  'Field required': 'поле не заполнено',
+  'String should have at least 1 character': 'строка не должна быть пустой',
+  'String should have at least 3 characters': 'минимум 3 символа',
+  'String should have at least 8 characters': 'минимум 8 символов',
+  'String should have at most 128 characters': 'значение слишком длинное',
+};
+
 function formatApiDetail(body: unknown): string {
   if (typeof body !== 'object' || body === null || !('detail' in body)) {
     return '';
@@ -125,37 +145,63 @@ function formatApiDetail(body: unknown): string {
       const field = (Array.isArray(loc) ? loc.filter((part) => part !== 'body') : [])
         .map(String)
         .join('.');
-      const message = typeof msg === 'string' ? msg : '';
+      const rawMsg = typeof msg === 'string' ? msg : '';
+      const message = KNOWN_VALIDATION_MESSAGES[rawMsg] ?? rawMsg;
       return field ? `${field}: ${message}` : message;
     })
     .filter(Boolean)
     .join(' · ');
 }
 
-export async function request<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
+export async function request<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {},
+  token?: string,
+): Promise<T> {
+  const { timeoutMs = 12000, ...fetchOptions } = options;
+
   const doFetch = async (authToken?: string): Promise<Response> => {
-    const headers = new Headers(options.headers);
-    if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
-    return fetch(`${getApiUrl()}${path}`, { ...options, headers });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const headers = new Headers(fetchOptions.headers);
+      if (fetchOptions.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+      if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
+      return await fetch(`${getApiUrl()}${path}`, { ...fetchOptions, headers, signal: controller.signal });
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      throw new MobileApiError(
+        isAbort
+          ? 'Сервер не отвечает (таймаут). Проверьте адрес API и подключение к Wi-Fi.'
+          : 'Нет связи с сервером API. Проверьте адрес сервера в настройках.',
+        0,
+        true,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   let res = await doFetch(token);
-  if (res.status === 401 && token) {
+  if (res.status === 401 && token && !path.startsWith('/auth/refresh')) {
     try {
       const next = await refreshAccessToken();
       tokenRefreshedListener?.(next);
       res = await doFetch(next);
     } catch {
-      // Refresh failed; the response below reports the original 401.
+      // Refresh failed; report the 401 below.
     }
   }
   const text = await res.text();
   let body: unknown = null;
-  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = text;
+  }
   if (!res.ok) {
     const detail = formatApiDetail(body) || `HTTP ${res.status}`;
-    throw new Error(detail);
+    throw new MobileApiError(detail, res.status, false);
   }
   return body as T;
 }
@@ -163,12 +209,17 @@ export async function request<T>(path: string, options: RequestInit = {}, token?
 export async function register(username: string, email: string, password: string) {
   await request('/auth/register', { method: 'POST', body: JSON.stringify({ username, email, password }) });
   return request<{ access_token: string; refresh_token: string; token_type: string }>('/auth/login', {
-    method: 'POST', body: JSON.stringify({ email, password }),
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
   });
 }
 
 export function youtubeEmbed(url: string | null): string | null {
   if (!url) return null;
   const m = url.match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,})/);
-  return m ? `https://www.youtube-nocookie.com/embed/${m[1]}?autoplay=1&mute=1&playsinline=1&controls=1&rel=0&modestbranding=1` : null;
+  return m ? `https://www.youtube-nocookie.com/embed/${m[1]}?autoplay=1&mute=0&playsinline=1&controls=1&rel=0&modestbranding=1` : null;
+}
+
+export function isDuplicateVoteError(err: unknown): boolean {
+  return err instanceof MobileApiError && err.status === 409;
 }
